@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Gestor de Carpetas (IndexedDB)</title>
+<style>
+body { font-family: Arial; background:#f2f2f2; margin:20px; }
+button { padding:10px 16px; margin:4px; font-size:15px; background:#4a90e2; color:white; border:none; border-radius:6px; cursor:pointer; }
+button:hover { opacity:0.85; }
+.folder, .photo { background:white; padding:12px; border-radius:6px; margin-top:10px; }
+.photo img { width:120px; height:auto; border-radius:6px; cursor:pointer; }
+.deleteBtn { background:#e74c3c; }
+.search { width:100%; padding:8px; margin-top:8px; font-size:15px; }
+</style>
+</head>
+<body>
+<h1>Gestor de Carpetas</h1>
+<button onclick="crearCarpeta()">Crear carpeta</button>
+<div id="listaCarpetas"></div>
+
+<script>
+let db;
+const DB_NAME = "gestor_fotos_v2";
+const STORE_CARPETAS = "carpetas";
+
+const request = indexedDB.open(DB_NAME, 1);
+
+request.onupgradeneeded = (e) => {
+    db = e.target.result;
+    const store = db.createObjectStore(STORE_CARPETAS, { keyPath: "id", autoIncrement: true });
+};
+
+request.onsuccess = (e) => {
+    db = e.target.result;
+    render();
+};
+
+function crearCarpeta() {
+    const nombre = prompt("Nombre de la carpeta:");
+    if (!nombre) return;
+    const tx = db.transaction(STORE_CARPETAS, "readwrite");
+    tx.objectStore(STORE_CARPETAS).add({ nombre, fotos: [] });
+    tx.oncomplete = render;
+}
+
+function getAllCarpetas(callback) {
+    const tx = db.transaction(STORE_CARPETAS, "readonly");
+    const req = tx.objectStore(STORE_CARPETAS).getAll();
+    req.onsuccess = () => callback(req.result);
+}
+
+function borrarCarpeta(id) {
+    if (!confirm("¿Seguro que deseas borrar esta carpeta?")) return;
+    const tx = db.transaction(STORE_CARPETAS, "readwrite");
+    tx.objectStore(STORE_CARPETAS).delete(id);
+    tx.oncomplete = render;
+}
+
+function render() {
+    getAllCarpetas((carpetas) => {
+        const div = document.getElementById("listaCarpetas");
+        div.innerHTML = "";
+        carpetas.forEach((carpeta) => {
+            const box = document.createElement("div");
+            box.className = "folder";
+            box.innerHTML = `
+                <h2>${carpeta.nombre}</h2>
+                <button onclick="abrirCarpeta(${carpeta.id})">Abrir</button>
+                <button class="deleteBtn" onclick="borrarCarpeta(${carpeta.id})">Borrar carpeta</button>
+            `;
+            div.appendChild(box);
+        });
+    });
+}
+
+function abrirCarpeta(id) {
+    const tx = db.transaction(STORE_CARPETAS, "readonly");
+    const req = tx.objectStore(STORE_CARPETAS).get(id);
+    req.onsuccess = () => {
+        const carpeta = req.result;
+
+        document.body.innerHTML = `
+            <h1>${carpeta.nombre}</h1>
+            <button onclick="location.reload()">Volver</button>
+            <input class="search" placeholder="Buscar foto" oninput="buscar(${id}, this.value)" />
+            <br><br>
+            <button onclick="subirFoto(${id})">Subir foto</button>
+            <div id="fotos"></div>
+        `;
+
+        mostrarFotos(id, "");
+    };
+}
+
+function subirFoto(id) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = (e) => {
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const nombre = prompt("Nombre de la foto:");
+            if (!nombre) return;
+
+            const tx = db.transaction(STORE_CARPETAS, "readwrite");
+            const store = tx.objectStore(STORE_CARPETAS);
+            store.get(id).onsuccess = (res) => {
+                const carpeta = res.target.result;
+                carpeta.fotos.push({ nombre, url: ev.target.result });
+                store.put(carpeta);
+                tx.oncomplete = () => mostrarFotos(id, "");
+            };
+        };
+        reader.readAsDataURL(file);
+    };
+    input.click();
+}
+
+function borrarFoto(id, index) {
+    if (!confirm("¿Seguro que deseas borrar esta foto?")) return;
+
+    const tx = db.transaction(STORE_CARPETAS, "readwrite");
+    const store = tx.objectStore(STORE_CARPETAS);
+
+    store.get(id).onsuccess = (e) => {
+        const carpeta = e.target.result;
+        carpeta.fotos.splice(index, 1);
+        store.put(carpeta);
+        tx.oncomplete = () => mostrarFotos(id, "");
+    };
+}
+
+function mostrarFotos(id, filtro) {
+    const tx = db.transaction(STORE_CARPETAS, "readonly");
+    tx.objectStore(STORE_CARPETAS).get(id).onsuccess = (e) => {
+        const carpeta = e.target.result;
+        const div = document.getElementById("fotos");
+        div.innerHTML = "";
+
+        carpeta.fotos
+            .map((f, idx) => ({...f, idx}))
+            .filter(f => f.nombre.toLowerCase().includes(filtro.toLowerCase()))
+            .forEach(foto => {
+                const box = document.createElement("div");
+                box.className = "photo";
+                box.innerHTML = `
+                    <strong>${foto.nombre}</strong><br>
+                    <img src="${foto.url}" onclick="abrirImagen('${foto.url}')"><br>
+                    <button class="deleteBtn" onclick="borrarFoto(${id}, ${foto.idx})">Borrar foto</button>
+                `;
+                div.appendChild(box);
+            });
+    };
+}
+
+function buscar(id, text) {
+    mostrarFotos(id, text);
+}
+
+function abrirImagen(url) {
+    const w = window.open("");
+    w.document.write(`<img src="${url}" style="width:100%; height:auto;">`);
+}
+</script>
+</body>
+</html>
